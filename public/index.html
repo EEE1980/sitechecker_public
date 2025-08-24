@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WEBサイト品質チェッカー v2</title>
+  <script src="https://cdn.tailwindcss.com" defer></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <!-- 共有URLを短縮するための圧縮ライブラリ -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/lz-string/1.4.4/lz-string.min.js"
+    integrity="sha512-7mnRZ8oG1OJKzPqj6wth5Gfgv4DfhQm7dQxM7P1l5FMDKjvP8cLwZQ8w7b4k+6qVqS4CrIArH6rE1b6zZbS8qw=="
+    crossorigin="anonymous" referrerpolicy="no-referrer" defer></script>
+  <style>
+    body { font-family: 'Inter', sans-serif; }
+    .loader { border: 4px solid #f3f3f3; border-top: 4px solid #3498db; border-radius: 50%; width: 40px; height: 40px; animation: spin 1s linear infinite; }
+    @keyframes spin { 0%{transform:rotate(0deg)} 100%{transform:rotate(360deg)} }
+    .prose { max-width: none; }
+    .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); padding: 12px 24px; border-radius: 8px; background-color: #2d3748; color: #fff; font-size: 14px; z-index: 1000; opacity: 0; visibility: hidden; transition: opacity .3s, visibility .3s, transform .3s; }
+    .toast.show { opacity: 1; visibility: visible; transform: translate(-50%, -10px); }
+    code { word-break: break-all; }
+  </style>
+</head>
+<body class="bg-gray-50 text-gray-800">
+  <div class="container mx-auto p-4 md:p-8">
+    <header class="text-center mb-8">
+      <h1 class="text-3xl md:text-4xl font-bold text-gray-900">WEBサイト品質チェッカー</h1>
+      <p class="text-gray-600 mt-2">指定したURLの品質を多角的に分析し、履歴と共有リンクを使って再表示できます。</p>
+    </header>
+
+    <div class="lg:flex lg:space-x-8">
+      <!-- サイドバー（履歴） -->
+      <aside class="lg:w-1/3 mb-8 lg:mb-0">
+        <div class="bg-white p-6 rounded-2xl shadow-lg sticky top-8">
+          <section id="history-container">
+            <div class="flex justify-between items-center mb-4 border-b pb-2">
+              <h2 class="text-2xl font-semibold">チェック履歴</h2>
+              <button id="clear-history" class="text-sm bg-gray-200 hover:bg-gray-300 text-gray-700 font-semibold py-1 px-3 rounded-lg transition">履歴をクリア</button>
+            </div>
+            <ul id="history-list" class="space-y-2 max-h-96 overflow-y-auto pr-2"></ul>
+          </section>
+        </div>
+      </aside>
+
+      <!-- メイン -->
+      <main class="lg:w-2/3 bg-white p-6 md:p-8 rounded-2xl shadow-lg">
+        <section id="settings">
+          <div class="flex justify-between items-center mb-4 border-b pb-2">
+            <h2 class="text-2xl font-semibold">設定</h2>
+            <button id="reset-all" class="text-sm bg-gray-200 hover:bg-gray-300 text-gray-700 font-semibold py-1 px-3 rounded-lg transition">すべてリセット</button>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div>
+              <label for="urls" class="block text-sm font-medium text-gray-700 mb-2">チェック対象URL (1行に1URL)</label>
+              <textarea id="urls" rows="5" class="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition" placeholder="https://example.com&#10;https://example.com/about"></textarea>
+            </div>
+            <div>
+              <label for="sitemap" class="block text-sm font-medium text-gray-700 mb-2">または、サイトマップURLから取得</label>
+              <input type="url" id="sitemap" class="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition" placeholder="https://example.com/sitemap.xml" />
+            </div>
+          </div>
+
+          <div class="mt-6">
+            <h3 class="text-lg font-medium text-gray-800 mb-2">Basic認証 (注意)</h3>
+            <div class="bg-yellow-50 border-l-4 border-yellow-400 text-yellow-700 p-3 rounded-md mb-4 text-sm">
+              <p><strong>注意:</strong> クライアントサイドのみではBasic認証サイトのチェックは多くの場合できません（CORS/認証ヘッダがブロックされます）。<br/>本ページでは <code>https://api.allorigins.win</code> プロキシ経由の<strong>URL埋め込み型（user:pass@host）</strong>のみ試行します。失敗する場合は後述のサーバープロキシを導入してください。</p>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div>
+                <label for="basic-user" class="block text-sm font-medium text-gray-700 mb-1">ユーザー名</label>
+                <input type="text" id="basic-user" class="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition" />
+              </div>
+              <div>
+                <label for="basic-pass" class="block text-sm font-medium text-gray-700 mb-1">パスワード</label>
+                <input type="password" id="basic-pass" class="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition" />
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section id="checks" class="mt-8">
+          <h2 class="text-2xl font-semibold mb-4 border-b pb-2">確認項目</h2>
+          <div id="check-options" class="grid grid-cols-2 sm:grid-cols-3 gap-4"></div>
+        </section>
+
+        <div class="mt-8 text-center">
+          <button id="start-check" class="bg-blue-600 text-white font-bold py-3 px-8 rounded-lg hover:bg-blue-700 transition-transform transform hover:scale-105 focus:outline-none focus:ring-4 focus:ring-blue-300">チェック開始</button>
+        </div>
+
+        <section id="results-container" class="mt-10"></section>
+      </main>
+    </div>
+
+    <footer class="text-center mt-8 text-gray-500 text-sm">
+      <p>&copy; 2025 Website Quality Checker v2. All Rights Reserved.</p>
+    </footer>
+  </div>
+
+  <div id="toast-message" class="toast"></div>
+
+  <!-- メインスクリプト -->
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      const checkOptionsContainer = document.getElementById('check-options');
+      const startCheckBtn = document.getElementById('start-check');
+      const resultsContainer = document.getElementById('results-container');
+      const historyList = document.getElementById('history-list');
+      const clearHistoryBtn = document.getElementById('clear-history');
+      const resetAllBtn = document.getElementById('reset-all');
+
+      let currentResults = null;
+
+      const checkItems = {
+        gaGtm: 'GA4・GTMタグ',
+        meta: 'メタ情報',
+        twitterCard: 'X(Twitter)カード',
+        headings: '見出し構造',
+        alt: 'alt属性',
+        imageDimensions: '画像width/height',
+        imageSize: '画像サイズ',
+        optimizedImages: '最適化画像',
+        links: 'リンク',
+        redirects: 'HTTPリダイレクト',
+        absolutePaths: 'ルート絶対パス',
+        w3c: 'W3C構文チェック支援',
+        fonts: 'フォント情報'
+      };
+
+      // チェックボックス生成
+      for (const [key, value] of Object.entries(checkItems)) {
+        const div = document.createElement('div');
+        div.className = 'flex items-center';
+        div.innerHTML = `<input id="${key}" name="${key}" type="checkbox" checked class="h-4 w-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500"><label for="${key}" class="ml-2 block text-sm text-gray-900">${value}</label>`;
+        checkOptionsContainer.appendChild(div);
+      }
+
+      // イベント
+      startCheckBtn.addEventListener('click', runChecks);
+      clearHistoryBtn.addEventListener('click', clearHistory);
+      resetAllBtn.addEventListener('click', resetAll);
+
+      // ====== CORS プロキシユーティリティ ======
+      const AO_JSON = (u) => `https://api.allorigins.win/get?url=${encodeURIComponent(u)}`;
+      const AO_RAW  = (u) => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`;
+      let PROXY_MODE = 'auto'; // 'self' | 'allorigins'
+
+      async function detectSelfProxy() {
+        try {
+          const ping = await fetch('/proxy/health');
+          if (ping.ok) { PROXY_MODE = 'self'; return true; }
+        } catch (_) {}
+        PROXY_MODE = 'allorigins';
+        return false;
+      }
+
+      // Basic認証: URL 埋め込み（user:pass@host）を試行（AllOrigins用）
+      const withBasicInUrl = (url, user, pass) => {
+        if (!user || !pass) return url;
+        try {
+          const u = new URL(url);
+          if (!u.username && !u.password) { u.username = user; u.password = pass; }
+          return u.toString();
+        } catch (_) { return url; }
+      };
+
+      async function fetchWithMeta(url, { user, pass } = {}) {
+        if (PROXY_MODE === 'self') {
+          const headers = {};
+          if (user && pass) headers['x-basic-auth'] = `${user}:${pass}`;
+          const r = await fetch(`/proxy?url=${encodeURIComponent(url)}`, { headers });
+          if (!r.ok) throw new Error(`Self proxy HTTP ${r.status}`);
+          const data = await r.json();
+          const contents = decodeBase64Html(data.body || '', data.status?.contentType || '');
+          return { contents, status: { url: data.status?.finalUrl, http_code: data.status?.code, content_type: data.status?.contentType, size_download: data.status?.length } };
+        }
+        // AllOrigins 経由
+        const authed = withBasicInUrl(url, user, pass);
+        try {
+          const r = await fetch(AO_JSON(authed));
+          if (!r.ok) throw new Error(`AllOrigins(JSON) HTTP ${r.status}`);
+          const data = await r.json();
+          if (!data || typeof data.contents !== 'string') throw new Error('Invalid JSON payload');
+          return { contents: data.contents, status: data.status || null };
+        } catch {
+          const r2 = await fetch(AO_RAW(authed));
+          if (!r2.ok) throw new Error(`AllOrigins(RAW) HTTP ${r2.status}`);
+          const text = await r2.text();
+          return { contents: text, status: null };
+        }
+      }
+
+      async function fetchBinaryMeta(url, { user, pass } = {}) {
+        if (PROXY_MODE === 'self') {
+          const headers = {};
+          if (user && pass) headers['x-basic-auth'] = `${user}:${pass}`;
+          const r = await fetch(`/proxy?url=${encodeURIComponent(url)}`, { headers });
+          if (!r.ok) throw new Error(`Self proxy HTTP ${r.status}`);
+          const data = await r.json();
+          return { http_code: data.status?.code || null, size_download: data.status?.length || null, final_url: data.status?.finalUrl || url, content_type: data.status?.contentType || '' };
+        }
+        const authed = withBasicInUrl(url, user, pass);
+        try {
+          const r = await fetch(AO_JSON(authed));
+          if (!r.ok) throw new Error(`AllOrigins(JSON) HTTP ${r.status}`);
+          const data = await r.json();
+          const st = data.status || {};
+          return { http_code: st.http_code || null, size_download: st.size_download || null, final_url: st.url || url, content_type: st.content_type || '' };
+        } catch {
+          return { http_code: null, size_download: null, final_url: url, content_type: '' };
+        }
+      }
+
+      // ====== メイン処理 ======
+      async function runChecks() {
+        const urls = document.getElementById('urls').value.split('\n').map(s => s.trim()).filter(Boolean);
+        const sitemapUrl = document.getElementById('sitemap').value.trim();
+        const basicUser = document.getElementById('basic-user').value.trim();
+        const basicPass = document.getElementById('basic-pass').value.trim();
+        const selectedChecks = Array.from(checkOptionsContainer.querySelectorAll('input:checked')).map(i => i.id);
+
+        if (urls.length === 0 && !sitemapUrl) return showError('URLが入力されていません。');
+
+        resultsContainer.innerHTML = '<div class="flex justify-center items-center p-8"><div class="loader"></div><p class="ml-4">チェック中...</p></div>';
+
+        let targetUrls = urls;
+
+        if (sitemapUrl) {
+          try {
+            const { contents } = await fetchWithMeta(sitemapUrl, { user: basicUser, pass: basicPass });
+            const locs = Array.from(contents.matchAll(/<loc>([^<]+)<\/loc>/g)).map(m => m[1]);
+            if (locs.length) targetUrls = [...new Set([...urls, ...locs.slice(0, 100)])];
+            else showToast('サイトマップからURLを取得できませんでした。');
+          } catch (e) {
+            showToast('サイトマップの取得に失敗しました（CORSの可能性）。URL欄に直接入力してください。');
+          }
+        }
+
+        if (!targetUrls.length) return showError('チェック対象のURLがありません。');
+
+        const allResults = [];
+        for (const url of targetUrls) {
+          try {
+            const { contents, status } = await fetchWithMeta(url, { user: basicUser, pass: basicPass });
+            const parser = new DOMParser();
+            const doc = parser.parseFromString(contents, 'text/html');
+            const result = await analyzePage(doc, url, selectedChecks, { basicUser, basicPass, pageStatus: status });
+            allResults.push({ url, result, success: true });
+          } catch (error) {
+            console.error(`Error checking ${url}:`, error);
+            allResults.push({ url, error: error.message || String(error), success: false });
+          }
+        }
+
+        // 共有用に安全化して表示＆保存
+        const safe = sanitizeResults(allResults);
+        displayResults(safe);
+        saveToHistory(safe);
+        currentResults = safe;
+      }
+
+      // ====== 解析 ======
+      async function analyzePage(doc, url, checks, ctx) {
+        const results = {};
+        if (checks.includes('gaGtm')) results.gaGtm = checkGaGtm(doc);
+        if (checks.includes('meta')) results.meta = checkMeta(doc);
+        if (checks.includes('twitterCard')) results.twitterCard = checkTwitterCard(doc);
+        if (checks.includes('headings')) results.headings = checkHeadings(doc);
+        if (checks.includes('alt')) results.alt = checkAlts(doc);
+        if (checks.includes('imageDimensions')) results.imageDimensions = checkImageDimensions(doc);
+        if (checks.includes('imageSize')) results.imageSize = await checkImageSize(doc, { user: ctx.basicUser, pass: ctx.basicPass });
+        if (checks.includes('optimizedImages')) results.optimizedImages = checkOptimizedImages(doc);
+        if (checks.includes('links')) results.links = checkLinks(doc, url);
+        if (checks.includes('redirects')) results.redirects = await checkRedirects(url, ctx.pageStatus, { user: ctx.basicUser, pass: ctx.basicPass });
+        if (checks.includes('absolutePaths')) results.absolutePaths = checkAbsolutePaths(doc);
+        if (checks.includes('w3c')) results.w3c = checkW3c(url);
+        if (checks.includes('fonts')) results.fonts = checkFonts(doc);
+        return results;
+      }
+
+      // ====== 各チェック ======
+      const checkGaGtm = (doc) => {
+        const scripts = Array.from(doc.querySelectorAll('script[src]'));
+        const hasGtm = scripts.some(s => s.src.includes('googletagmanager.com/gtm.js'));
+        const hasGa = scripts.some(s => s.src.includes('googletagmanager.com/gtag/js'));
+        if (hasGtm || hasGa) return { status: 'success', message: `検出: ${hasGtm ? 'GTM ' : ''}${hasGa ? 'GA4(gtag.js)' : ''}` };
+        return { status: 'error', message: 'GA4またはGTMタグが見つかりません。' };
+      };
+
+      const checkMeta = (doc) => {
+        const title = doc.querySelector('title')?.textContent?.trim() || '';
+        const description = doc.querySelector('meta[name="description"]')?.getAttribute('content') || '';
+        const ogTitle = doc.querySelector('meta[property="og:title"]')?.getAttribute('content') || '';
+        const ogDescription = doc.querySelector('meta[property="og:description"]')?.getAttribute('content') || '';
+        const message = `<p><strong>Title:</strong> ${title || '未設定'} (${title.length}文字)</p><p><strong>Description:</strong> ${description || '未設定'} (${description.length}文字)</p><hr class="my-2"><p><strong>OGP Title:</strong> ${ogTitle || '未設定'}</p><p><strong>OGP Description:</strong> ${ogDescription || '未設定'}</p>`;
+        return { status: title && description ? 'success' : 'warning', message };
+      };
+
+      const checkTwitterCard = (doc) => {
+        const card = doc.querySelector('meta[name="twitter:card"]')?.getAttribute('content');
+        if (!card) return { status: 'error', message: 'twitter:card が設定されていません。' };
+        return { status: 'success', message: `設定されています: <code>${card}</code>` };
+      };
+
+      const checkHeadings = (doc) => {
+        const headings = Array.from(doc.querySelectorAll('h1, h2, h3, h4, h5, h6'));
+        const h1s = doc.querySelectorAll('h1');
+        let message = '';
+        let status = 'success';
+        if (h1s.length === 0) { status = 'error'; message += '<p class="text-red-600">❌ h1タグがありません。</p>'; }
+        else if (h1s.length > 1) { status = 'warning'; message += `<p class="text-yellow-600">⚠️ h1タグが複数あります (${h1s.length}個)。</p>`; }
+        else { message += `<p class="text-green-600">✅ h1タグは1つです: 「${h1s[0].textContent.substring(0, 30)}...」</p>`; }
+        message += '<ul>';
+        let lastLevel = 0;
+        headings.forEach(h => {
+          const level = parseInt(h.tagName.substring(1));
+          if (level > lastLevel + 1 && lastLevel !== 0) { message += `<li class="ml-4 text-yellow-600">⚠️ 構造が飛んでいます: h${lastLevel} -> h${level}</li>`; if (status !== 'error') status = 'warning'; }
+          message += `<li class="ml-${(level-1)*2}"><strong class="mr-2">${h.tagName}</strong>: ${h.textContent.substring(0, 50)}...</li>`;
+          lastLevel = level;
+        });
+        message += '</ul>';
+        return { status, message };
+      };
+
+      const checkAlts = (doc) => {
+        const images = Array.from(doc.querySelectorAll('img'));
+        if (!images.length) return { status: 'info', message: '画像がありません。' };
+        const missingAlts = images.filter(img => !img.alt);
+        if (!missingAlts.length) return { status: 'success', message: `全ての画像 (${images.length}個) にalt属性が設定されています。` };
+        const message = `<p>${images.length}個中 ${missingAlts.length}個の画像にalt属性がありません。</p><ul>${missingAlts.slice(0, 5).map(img => `<li><code class="text-sm">${(img.currentSrc || img.src || '').toString().substring(0, 80)}...</code></li>`).join('')}</ul>`;
+        return { status: 'error', message };
+      };
+
+      const checkImageDimensions = (doc) => {
+        const images = Array.from(doc.querySelectorAll('img'));
+        if (!images.length) return { status: 'info', message: '画像がありません。' };
+        const missing = images.filter(img => !img.getAttribute('width') || !img.getAttribute('height'));
+        if (!missing.length) return { status: 'success', message: `全ての画像 (${images.length}個) にwidth/height属性が設定されています。` };
+        const message = `<p>${images.length}個中 ${missing.length}個の画像にwidth/height属性がありません。</p><ul>${missing.slice(0, 5).map(img => `<li><code class="text-sm">${(img.currentSrc || img.src || '').toString().substring(0, 80)}...</code></li>`).join('')}</ul>`;
+        return { status: 'warning', message };
+      };
+
+      async function checkImageSize(doc, { user, pass }) {
+        const imgs = Array.from(doc.querySelectorAll('img'));
+        if (!imgs.length) return { status: 'info', message: '画像がありません。' };
+        const sample = imgs.slice(0, 15);
+        const rows = [];
+        for (const img of sample) {
+          const src = img.currentSrc || img.src;
+          if (!src) continue;
+          try {
+            const meta = await fetchBinaryMeta(src, { user, pass });
+            const size = typeof meta.size_download === 'number' ? meta.size_download : null;
+            rows.push({ src, size, http: meta.http_code, type: meta.content_type });
+          } catch (e) {
+            rows.push({ src, size: null, http: null, type: '' });
+          }
+        }
+        const known = rows.filter(r => typeof r.size === 'number');
+        if (!known.length) {
+          return { status: 'info', message: '画像サイズはプロキシの制限で取得できませんでした。サーバープロキシ導入で解決します（下記参照）。' };
+        }
+        const big = known.filter(r => r.size > 300 * 1024);
+        const total = known.reduce((a, b) => a + (b.size || 0), 0);
+        const msg = `取得成功: ${known.length}件 / ${sample.length}件。合計 ${(total/1024).toFixed(1)}KB。<br>` +
+          (big.length ? `<span class="text-yellow-700">⚠️ 300KB超の画像: ${big.length}件</span><ul>${big.slice(0,5).map(b => `<li class="text-sm"><code>${b.src.toString().substring(0,100)}...</code> — ${(b.size/1024).toFixed(0)}KB</li>`).join('')}</ul>` : '大きすぎる画像は見つかりませんでした。');
+        return { status: big.length ? 'warning' : 'success', message: msg };
+      }
+
+      const checkOptimizedImages = (doc) => {
+        const webpSources = doc.querySelectorAll('picture source[type="image/webp"], source[srcset*=".webp" i]');
+        if (webpSources.length > 0) return { status: 'success', message: `WebPなどの次世代フォーマットが使用されています (${webpSources.length}箇所)。` };
+        return { status: 'warning', message: '最適化画像フォーマット (WebPなど) の使用は確認できませんでした。' };
+      };
+
+      const checkLinks = (doc, baseUrl) => {
+        const links = Array.from(doc.querySelectorAll('a[href]'));
+        if (!links.length) return { status: 'info', message: 'リンクがありません。' };
+        const u = new URL(baseUrl);
+        const internal = links.filter(a => {
+          try { const t = new URL(a.href, baseUrl); return t.host === u.host; } catch { return false; }
+        }).length;
+        const external = links.length - internal;
+        const message = `<p>総リンク数: ${links.length}</p><p>内部リンク: ${internal}, 外部リンク: ${external}</p><p class="text-sm text-gray-500 mt-1">※リンク切れチェックはプロキシ経由での HEAD 実行が必要です（下記サーバー導入例）。</p>`;
+        return { status: 'success', message };
+      };
+
+      // 置き換え版：HTTP→HTTPS も自動確認する
+      async function checkRedirects(url, pageStatus, { user, pass }) {
+        const strip = (u) => { try { const x = new URL(u); x.hash=''; return x.toString(); } catch { return (u||'').split('#')[0]; } };
+
+        // 1) 入力URLそのもの
+        let final1 = null, code1 = null;
+        try {
+          let st = pageStatus;
+          if (!st) {
+            const meta = await fetchBinaryMeta(url, { user, pass });
+            st = { url: meta.final_url, http_code: meta.http_code };
+          }
+          final1 = st?.url || url;
+          code1 = st?.http_code ?? null;
+        } catch {}
+
+        const requested1 = strip(url);
+        const reached1   = strip(final1 || url);
+        const redirected1 = reached1 && requested1 && reached1 !== requested1;
+
+        // 2) https の場合は http 版の挙動も確認
+        let httpCheckMsg = '';
+        try {
+          const u = new URL(url);
+          if (u.protocol === 'https:') {
+            const httpUrl = `http://${u.host}${u.pathname}${u.search}`;
+            const meta2 = await fetchBinaryMeta(httpUrl, { user, pass });
+            const requested2 = strip(httpUrl);
+            const reached2   = strip(meta2.final_url || httpUrl);
+            const isHttpToHttps = reached2.startsWith('https://') && requested2 !== reached2;
+
+            httpCheckMsg = isHttpToHttps
+              ? `<br>HTTP→HTTPS リダイレクト検出: <code>${requested2}</code> → <code>${reached2}</code> (最終HTTP ${meta2.http_code ?? '—'})`
+              : `<br>HTTP→HTTPS リダイレクトは確認できませんでした: <code>${requested2}</code> (最終 <code>${reached2}</code>, HTTP ${meta2.http_code ?? '—'})`;
+          }
+        } catch {}
+
+        if (redirected1) {
+          return { status: 'warning', message: `リダイレクト検出: <code>${requested1}</code> → <code>${reached1}</code> (最終HTTP ${code1 ?? '—'})` + httpCheckMsg };
+        } else {
+          return { status: 'success', message: `リダイレクトは検出されませんでした (最終HTTP ${code1 ?? '—'})` + httpCheckMsg };
+        }
+      }
+
+      const checkAbsolutePaths = (doc) => {
+        const elements = Array.from(doc.querySelectorAll('a[href^="/"], link[href^="/"], script[src^="/"], img[src^="/"]'));
+        if (elements.length > 0) return { status: 'success', message: `ルート絶対パスが ${elements.length}箇所で使用されています。` };
+        return { status: 'info', message: 'ルート絶対パスの使用は確認できませんでした。' };
+      };
+
+      const checkW3c = (url) => {
+        const validatorUrl = `https://validator.w3.org/nu/?doc=${encodeURIComponent(url)}`;
+        return { status: 'info', message: `<a href="${validatorUrl}" target="_blank" rel="noopener noreferrer" class="text-blue-600 hover:underline">W3C Validatorで結果を見る</a>` };
+      };
+
+      const checkFonts = (doc) => {
+        const fontLinks = Array.from(doc.querySelectorAll('link[rel="stylesheet"]')).filter(ss => ss.href.includes('fonts.googleapis.com'));
+        if (fontLinks.length > 0) return { status: 'success', message: `Webフォントを読み込んでいます: ${fontLinks.map(fl => `<code>${fl.href}</code>`).join(', ')} ` };
+        return { status: 'info', message: '外部Webフォントの読み込みは確認できませんでした。' };
+      };
+
+      // 共有URL/履歴保存のために、結果を「JSON化できる形」に整える
+      function sanitizeResults(results) {
+        return (results || []).map(item => ({
+          url: item.url,
+          success: !!item.success,
+          error: item.error || null,
+          result: item.result
+            ? Object.fromEntries(
+                Object.entries(item.result).map(([k, v]) => [
+                  k,
+                  { status: v?.status || 'info', message: v?.message || '' }
+                ])
+              )
+            : null
+        }));
+      }
+
+      // ====== 結果表示 ======
+      function displayResults(allResults) {
+        currentResults = allResults;
+        let html = `<div class="flex justify-between items-center mb-4 border-b pb-2">
+          <h2 class="text-2xl font-semibold">チェック結果</h2>
+          <div class="flex space-x-2">
+            <button id="share-results" class="text-sm bg-blue-500 hover:bg-blue-600 text-white font-semibold py-1 px-3 rounded-lg transition">共有URLをコピー</button>
+            <button id="clear-results" class="text-sm bg-red-500 hover:bg-red-600 text-white font-semibold py-1 px-3 rounded-lg transition">結果をクリア</button>
+          </div>
+        </div>`;
+
+        allResults.forEach(({ url, result, error, success }) => {
+          html += `<div class="mb-6 border border-gray-200 rounded-xl overflow-hidden">
+            <h3 class="bg-gray-100 p-4 text-lg font-semibold truncate">${success ? '✅' : '❌'} <a href="${url}" target="_blank" class="text-blue-700 hover:underline">${escapeHtml(url)}</a></h3>`;
+          if (success) {
+            html += '<div class="p-4 space-y-4">';
+            for (const [key, res] of Object.entries(result || {})) {
+              if (!res) continue;
+              const icon = res.status === 'success' ? '✅' : (res.status === 'warning' ? '⚠️' : (res.status === 'error' ? '❌' : 'ℹ️'));
+              const borderColorClass = { success: 'border-green-500', warning: 'border-yellow-500', error: 'border-red-500', info: 'border-blue-500' }[res.status] || 'border-gray-300';
+              html += `<div class="border-l-4 ${borderColorClass} rounded-r-lg p-4 bg-gray-50 shadow-sm"><h4 class="font-semibold text-md mb-2 flex items-center">${icon} <span class="ml-2">${checkItems[key]}</span></h4><div class="prose prose-sm text-gray-700">${res.message}</div></div>`;
+            }
+            html += '</div>';
+          } else {
+            html += `<div class="p-4 bg-red-50 text-red-700"><strong>エラー:</strong> ${escapeHtml(error)}</div>`;
+          }
+          html += '</div>';
+        });
+
+        // サーバープロキシの案内
+        html += `<div class="mt-8 p-4 rounded-lg bg-blue-50 text-blue-800 text-sm">
+          <p class="font-semibold">より正確な判定のためのサーバープロキシ（任意）</p>
+          <p class="mt-2">画像サイズ・リダイレクト・Basic認証対応を強化したい場合、同一オリジンに <code>/proxy</code> を設置してください。</p>
+        </div>`;
+
+        resultsContainer.innerHTML = html;
+        document.getElementById('share-results')?.addEventListener('click', shareResultsAsUrl);
+        document.getElementById('clear-results')?.addEventListener('click', clearResults);
+      }
+
+      function showError(message) { resultsContainer.innerHTML = `<div class="p-4 bg-red-100 text-red-800 rounded-lg">${escapeHtml(message)}</div>`; }
+
+      // ====== 履歴/共有/リセット ======
+      function loadHistory() {
+        const history = JSON.parse(localStorage.getItem('qualityCheckerHistory') || '[]');
+        historyList.innerHTML = history.length === 0 ? '<li class="text-gray-500 text-sm">履歴はありません。</li>' : '';
+        history.forEach(item => {
+          const li = document.createElement('li');
+          li.className = 'p-3 bg-gray-100 rounded-lg hover:bg-gray-200 cursor-pointer transition';
+          li.innerHTML = `<p class="font-semibold text-blue-800 truncate">${escapeHtml(item.title)}</p><p class="text-xs text-gray-500">${new Date(item.timestamp).toLocaleString('ja-JP')}</p>`;
+          li.addEventListener('click', () => { displayResults(item.results); resultsContainer.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+          historyList.appendChild(li);
+        });
+      }
+
+      function saveToHistory(resultsToSave) {
+        if (!resultsToSave || !resultsToSave.length) return;
+        let history = JSON.parse(localStorage.getItem('qualityCheckerHistory') || '[]');
+        const newEntry = { timestamp: new Date().toISOString(), title: resultsToSave[0]?.url || 'チェック結果', results: resultsToSave };
+        history.unshift(newEntry);
+        history = history.slice(0, 10);
+        localStorage.setItem('qualityCheckerHistory', JSON.stringify(history));
+        loadHistory();
+      }
+
+      function clearHistory() { localStorage.removeItem('qualityCheckerHistory'); loadHistory(); showToast('履歴をクリアしました。'); }
+      function clearResults() { resultsContainer.innerHTML = ''; currentResults = null; }
+
+      function resetAll() {
+        document.getElementById('urls').value = '';
+        document.getElementById('sitemap').value = '';
+        document.getElementById('basic-user').value = '';
+        document.getElementById('basic-pass').value = '';
+        clearResults();
+        clearHistory();
+        showToast('すべての入力と履歴をリセットしました。');
+      }
+
+      // —— 共有（URLハッシュ + 圧縮）
+      function shareResultsAsUrl() {
+        if (!currentResults || !Array.isArray(currentResults)) {
+          showToast('結果がありません。');
+          return;
+        }
+        try {
+          const safeResults = sanitizeResults(currentResults);
+
+          // LZString が未読込なら無圧縮にフォールバック
+          if (typeof LZString === 'undefined' || !LZString.compressToEncodedURIComponent) {
+            const base = window.location.href.split('#')[0];
+            const url = `${base}#results=${encodeURIComponent(JSON.stringify(safeResults))}`;
+            copyToClipboard(url);
+            showToast('圧縮ライブラリ未読込のため無圧縮URLを生成しました。');
+            return;
+          }
+
+          const json = JSON.stringify(safeResults);
+          const compressed = LZString.compressToEncodedURIComponent(json);
+          const base = window.location.href.split('#')[0];
+          const url = `${base}#results=${compressed}`;
+          copyToClipboard(url);
+        } catch (e) {
+          console.error('共有URL生成エラー:', e);
+          showToast('URLの生成に失敗しました。');
+        }
+      }
+
+      function loadResultsFromUrl() {
+        const hash = window.location.hash || '';
+        const m = hash.match(/#results=([^&]+)/);
+        if (m && m[1]) {
+          try {
+            const raw = decodeURIComponent(m[1]);
+            const json = (typeof LZString !== 'undefined' && LZString.decompressFromEncodedURIComponent)
+              ? LZString.decompressFromEncodedURIComponent(raw) || raw
+              : raw;
+            const results = JSON.parse(json);
+            if (Array.isArray(results)) {
+              displayResults(results);
+              currentResults = results;
+            }
+          } catch (e) {
+            console.error('ハッシュからの読み込み失敗:', e);
+            showError('共有URLのデータが不正か、破損しています。');
+          }
+        }
+      }
+
+      // クリップボード
+      function copyToClipboard(text) {
+        const fallbackCopy = (textToCopy) => {
+          const ta = document.createElement('textarea');
+          ta.value = textToCopy; ta.style.position = 'fixed'; ta.style.top = '-9999px'; ta.style.left = '-9999px';
+          document.body.appendChild(ta); ta.focus(); ta.select();
+          try { document.execCommand('copy') ? showToast('共有URLをクリップボードにコピーしました！') : showToast('コピーに失敗しました。手動でコピーしてください。'); }
+          catch { showToast('コピーに失敗しました。手動でコピーしてください。'); }
+          document.body.removeChild(ta);
+        };
+        if (navigator.clipboard && window.isSecureContext) {
+          navigator.clipboard.writeText(text).then(() => showToast('共有URLをクリップボードにコピーしました！')).catch(() => fallbackCopy(text));
+        } else { fallbackCopy(text); }
+      }
+
+      function showToast(message) { const toast = document.getElementById('toast-message'); toast.textContent = message; toast.classList.add('show'); setTimeout(() => toast.classList.remove('show'), 3000); }
+
+      // utils
+      function stripHash(u){ try { const x=new URL(u); x.hash=''; return x.toString(); } catch { return u.split('#')[0]; } }
+      function escapeHtml(s){ return (s||'').toString().replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+      // 初期化
+      (async () => { await detectSelfProxy(); loadHistory(); loadResultsFromUrl(); })();
+    });
+  </script>
+
+  <!-- 文字化け防止：Base64 → 正しい文字コードでテキスト化 -->
+  <script>
+    function getCharsetFromContentType(ct) {
+      if (!ct) return null;
+      const m = ct.match(/charset\s*=\s*([^\s;]+)/i);
+      return m ? m[1].toLowerCase() : null;
+    }
+    function getCharsetFromMeta(utf8Text) {
+      try {
+        const m1 = utf8Text.match(/<meta[^>]+charset=["']?\s*([a-z0-9\-\_]+)\s*["']?/i);
+        if (m1 && m1[1]) return m1[1].toLowerCase();
+        const m2 = utf8Text.match(/<meta[^>]+http-equiv=["']?content-type["']?[^>]*content=["'][^"']*charset=([a-z0-9\-\_]+)[^"']*["']/i);
+        if (m2 && m2[1]) return m2[1].toLowerCase();
+      } catch {}
+      return null;
+    }
+    function decodeBase64Html(base64, contentType) {
+      const bytes = Uint8Array.from(atob(base64 || ''), c => c.charCodeAt(0));
+      let enc = getCharsetFromContentType(contentType) || 'utf-8';
+      try {
+        let text = new TextDecoder(enc, { fatal: false }).decode(bytes);
+        const metaEnc = getCharsetFromMeta(text);
+        if (metaEnc && metaEnc !== enc) {
+          enc = metaEnc;
+          text = new TextDecoder(enc, { fatal: false }).decode(bytes);
+        }
+        return text;
+      } catch {
+        try { return new TextDecoder('utf-8', { fatal: false }).decode(bytes); }
+        catch { return atob(base64 || ''); }
+      }
+    }
+  </script>
+</body>
+</html>
